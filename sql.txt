@@ -76,3 +76,315 @@ END
 
 
 go
+
+
+
+
+
+
+ALTER PROCEDURE [dbo].[sp_AcceptRejectReturnedInspectionATAdmin]  
+(
+@LoginId nvarchar(50),
+@Division nvarchar(50) = NULL,
+@InstallationType  nvarchar(50) = NULL,
+    @SearchTxt NVARCHAR(100) = NULL
+)
+AS
+BEGIN 
+Declare @Role varchar(20)
+Select @Role=[Role] From tbl_LoginMaster Where UserID=@LoginId 
+
+Declare @DivisionCode varchar(10)
+Select @DivisionCode=Area From tbl_CEIAreaCovered Where HeadOffice=@Division
+
+SELECT 
+    I.Id As InspectionId ,
+	I.InstallationType As Installationfor , 
+	I.ApplicantType AS ApplicantFor ,
+	I.TypeOfInspection ,
+	WI.District,
+	I.CreatedBy AS CreatedBy,
+	I.Division,
+	I.AssignTo ,
+	AH.ApprovalCertificate,
+	Convert(varchar,I.ApprovedDate,103) As ApprovedDate,
+
+	Case When (WI.NameOfOwner is NULL AND WI.NameOfAgency is NULL)
+	Then (Select Case When r.NameOfAgency is not Null then r.NameOfAgency Else r.NameOfOwner End From tbl_RegistrationSiteOwner as r Where r.PANNumber=I.Createdby)
+	--Commented by kalpana
+	--Else
+	--CASE 
+	--WHEN   WI.NameOfOwner != NULL OR  WI.NameOfOwner !='' 
+	--THEN   WI.NameOfOwner     
+ --   ELSE   WI.NameOfAgency 
+	--END	
+ --   End As OwnerName,
+    Else
+	CASE 
+	WHEN   WI.NameOfAgency != NULL OR  WI.NameOfAgency !='' 
+	THEN   WI.NameOfAgency     
+    ELSE   WI.NameOfOwner 
+	END	
+    End As OwnerName,
+	CASE 
+	WHEN   I.ApplicationStatus ='Return' 
+	THEN  'Returned'    
+	ELSE   I.ApplicationStatus  
+	END As ApplicationStatus,
+	CD.FirmName AS ContractorName,  
+    Convert(varchar,i.CreatedDate,103) As RequestDate    
+    FROM tbl_Inspection AS I    
+    LEFT JOIN 
+        tbl_WorkIntimation AS WI ON WI.Id = I.IntimationId  
+    LEFT JOIN 
+        tbl_ContractorDetails AS CD ON WI.Createdby = CD.UserId   
+		LEFT JOIN 
+        tbl_ApprovedCertificateHistory AS AH ON I.Id = AH.InspectionId
+    WHERE 
+        I.ApplicationStatus IN ('Approved', 'Rejected', 'Return') 
+		AND @Role='Admin' AND (@DivisionCode IS NULL OR @DivisionCode = '0' OR I.Division = @DivisionCode)
+		 AND (I.InspectionNewOrExist!='Existing' or I.InspectionNewOrExist is null)
+		 AND (  
+            (@InstallationType = '1' AND 
+                (I.InstallationType LIKE '%Lift%' 
+                OR I.InstallationType LIKE '%Escalator%' 
+                OR I.InstallationType LIKE '%Lift/Escalator%' 
+                OR I.InstallationType LIKE '%MultiLift%'
+                OR I.InstallationType LIKE '%MultiEscalator%'))  
+            OR (@InstallationType = '0' AND 
+                (I.InstallationType LIKE '%Line%' 
+                OR I.InstallationType LIKE '%Generating Set%' 
+                OR I.InstallationType LIKE '%Substation Transformer%' 
+                OR I.InstallationType LIKE '%Multiple%'
+				OR I.InstallationType LIKE '%Switching Station%'
+			    OR I.InstallationType LIKE '%Cinema_Videos Talkies%'))  
+            OR (@InstallationType IS NULL)  
+        )    AND I.Active = 1  AND (
+            @SearchTxt IS NULL OR
+            CAST(I.Id AS NVARCHAR) LIKE '%' + @SearchTxt + '%' OR
+            I.InstallationType LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicantType LIKE '%' + @SearchTxt + '%' OR
+            I.TypeOfInspection LIKE '%' + @SearchTxt + '%' OR
+            WI.District LIKE '%' + @SearchTxt + '%' OR
+            I.Division LIKE '%' + @SearchTxt + '%' OR
+            CD.FirmName LIKE '%' + @SearchTxt + '%' OR
+            WI.NameOfOwner LIKE '%' + @SearchTxt + '%' OR
+            WI.NameOfAgency LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.CreatedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.ApprovedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicationStatus LIKE '%' + @SearchTxt + '%'
+        )
+	Order by InspectionId desc
+END
+
+
+
+
+
+
+
+
+go
+
+
+
+GO
+ALTER procedure [dbo].[sp_GetProcessRequestForAdmin]
+(
+@LoginId nvarchar(50),
+@Division nvarchar(50) = NULL,
+@InstallationType  nvarchar(50) = NULL,
+@SearchTxt NVARCHAR(100) = NULL
+)	
+as
+Begin 
+Declare @Role varchar(20)
+Select @Role=[Role] From tbl_LoginMaster Where UserID=@LoginId
+Declare @DivisionCode varchar(10)
+Select @DivisionCode=Area From tbl_CEIAreaCovered Where HeadOffice=@Division
+
+Select Distinct
+        i.Id As InspectionId, 
+        I.InstallationType As Installationfor, 
+        I.ApplicantType AS ApplicantFor,
+		I.CreatedBy AS CreatedBy,
+		I.CreatedBy AS CreatedBy,
+       -- WI.NameOfOwner AS OwnerName, 
+	   I.AssignTo,
+	   Case When (WI.NameOfOwner is NULL AND WI.NameOfAgency is NULL)
+	   Then (Select Case When r.NameOfAgency is not Null then r.NameOfAgency Else r.NameOfOwner End From tbl_RegistrationSiteOwner as r Where r.PANNumber=I.Createdby)
+	   Else
+	   CASE 
+	   -- WHEN   WI.NameOfOwner != NULL OR  WI.NameOfOwner !='' 
+	   -- THEN   WI.NameOfOwner     
+      -- ELSE   WI.NameOfAgency 
+      WHEN   WI.NameOfAgency != NULL OR  WI.NameOfAgency !='' 
+	   THEN   WI.NameOfAgency     
+       ELSE   WI.NameOfOwner
+	   END	
+       End As OwnerName,
+	  --'' as OwnerName,
+      CD.FirmName AS ContractorName,
+      dbo.GetTotalPendingDays (I.Id) AS PendingDays,
+      Convert(varchar, i.CreatedDate, 103) As RequestDate,I.ApplicationStatus,
+      I.TypeOfInspection
+    FROM 
+        tbl_Inspection As I            
+    Inner Join 
+        tbl_WorkIntimation As WI ON WI.Id = I.IntimationId  
+    left join 
+        tbl_ContractorDetails AS CD ON WI.Createdby = CD.UserId
+    Where 
+    I.ApplicationStatus = 'InProcess' 
+	AND @Role='Admin' AND (@DivisionCode IS NULL OR @DivisionCode = '0' OR I.Division = @DivisionCode)
+	AND (I.InspectionNewOrExist!='Existing' or I.InspectionNewOrExist is null) 
+	 AND (
+            (@InstallationType = '1' AND I.InstallationType IN ('Lift', 'Escalator','Lift/Escalator','MultiLift','MultiEscalator')) OR  
+            (@InstallationType = '0' AND I.InstallationType IN ('Line', 'Generating Set','Substation Transformer','Multiple')) OR  
+            (@InstallationType IS NULL)  
+        )  
+		AND I.Active = 1  
+		AND (
+            @SearchTxt IS NULL OR
+            CAST(I.Id AS NVARCHAR) LIKE '%' + @SearchTxt + '%' OR
+            I.InstallationType LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicantType LIKE '%' + @SearchTxt + '%' OR
+            I.TypeOfInspection LIKE '%' + @SearchTxt + '%' OR
+            WI.District LIKE '%' + @SearchTxt + '%' OR
+            I.Division LIKE '%' + @SearchTxt + '%' OR
+            CD.FirmName LIKE '%' + @SearchTxt + '%' OR
+            WI.NameOfOwner LIKE '%' + @SearchTxt + '%' OR
+            WI.NameOfAgency LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.CreatedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.ApprovedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicationStatus LIKE '%' + @SearchTxt + '%'
+        )
+Union
+	Select Distinct
+    i.Id As InspectionId, 
+    I.InstallationType As Installationfor, 
+    I.ApplicantType AS ApplicantFor,
+	I.CreatedBy AS CreatedBy,
+	I.CreatedBy AS CreatedBy,
+	I.AssignTo,
+	(Select NameOfAgency From tbl_RegistrationSiteOwner Where UserID=I.CreatedBy) as OwnerName,
+	  '' as ContractorName,
+      dbo.GetTotalPendingDays (I.Id) AS PendingDays,
+      Convert(varchar, i.CreatedDate, 103) As RequestDate,I.ApplicationStatus,
+      I.TypeOfInspection
+    FROM 
+        tbl_Inspection As I    
+    Where 
+    I.ApplicationStatus = 'InProcess' and I.IntimationId='LiftRenewal' 
+	AND @Role='Admin' AND (@DivisionCode IS NULL OR @DivisionCode = '0' OR I.Division = @DivisionCode)
+	AND (I.InspectionNewOrExist!='Existing' or I.InspectionNewOrExist is null) 
+	 AND (
+            (@InstallationType = '1' AND I.InstallationType IN ('Lift', 'Escalator','Lift/Escalator','MultiLift','MultiEscalator')) OR  
+            (@InstallationType = '0' AND I.InstallationType IN ('Line', 'Generating Set','Substation Transformer','Multiple')) OR  
+            (@InstallationType IS NULL)  
+        )  
+		AND I.Active = 1  
+		AND (
+            @SearchTxt IS NULL OR
+            CAST(I.Id AS NVARCHAR) LIKE '%' + @SearchTxt + '%' OR
+            I.InstallationType LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicantType LIKE '%' + @SearchTxt + '%' OR
+            I.TypeOfInspection LIKE '%' + @SearchTxt + '%' OR
+            I.Division LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.CreatedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.ApprovedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicationStatus LIKE '%' + @SearchTxt + '%'
+        )
+Order by InspectionId desc
+End
+
+
+
+
+
+go
+
+GO
+ALTER procedure [dbo].[sp_TotalRequestInspectionForAdmin]  
+(
+	@LoginId nvarchar(50),
+	@Division nvarchar(50) = NULL,
+	@InstallationType  nvarchar(50) = NULL,
+    @SearchTxt NVARCHAR(100) = NULL
+
+)	
+AS
+BEGIN 
+Declare @Role varchar(20)
+Select @Role=[Role] From tbl_LoginMaster Where UserID=@LoginId 
+Declare @DivisionCode varchar(10)
+Select @DivisionCode=Area From tbl_CEIAreaCovered Where HeadOffice=@Division
+SELECT DISTINCT
+        I.Id AS InspectionId, 
+        I.InstallationType AS Installationfor, 
+        I.ApplicantType AS ApplicantFor,
+		WI.District,
+		I.AssignTo ,
+        --WI.NameOfOwner AS OwnerName, 
+			Case When (WI.NameOfOwner is NULL AND WI.NameOfAgency is NULL)
+	Then (Select Case When r.NameOfAgency is not Null then r.NameOfAgency Else r.NameOfOwner End From tbl_RegistrationSiteOwner as r Where r.PANNumber=I.Createdby)
+	Else
+	CASE 
+	-- WHEN   WI.NameOfOwner != NULL OR  WI.NameOfOwner !='' 
+--	THEN   WI.NameOfOwner     
+ --   ELSE   WI.NameOfAgency 
+ WHEN   WI.NameOfAgency != NULL OR  WI.NameOfAgency !='' 
+	THEN   WI.NameOfAgency     
+    ELSE   WI.NameOfOwner 
+	END	
+    End As OwnerName,
+        CD.FirmName AS ContractorName,
+        CONVERT(varchar, I.CreatedDate, 103) AS RequestDate,
+        CASE 
+            WHEN I.ApplicationStatus = 'Submit' THEN 'New'
+            WHEN I.ApplicationStatus = 'InProcess' THEN 'InProcess'
+            WHEN I.ApplicationStatus = 'Approved' THEN 'Approved'
+            WHEN I.ApplicationStatus = 'Rejected' THEN 'Rejected'
+            ELSE 'Returned'  
+        END AS RequestStatus,I.ApplicationStatus,I.TypeOfInspection ,
+		I.CreatedBy AS CreatedBy 
+    FROM 
+        tbl_Inspection AS I    
+    --LEFT JOIN 
+    --    tbl_StaffLogin AS SL ON I.AssignTo = SL.StaffUserId      
+    LEFT JOIN 
+        tbl_WorkIntimation AS WI ON WI.Id = I.IntimationId  
+    LEFT JOIN 
+        tbl_ContractorDetails AS CD ON WI.Createdby = CD.UserId
+	where @Role='Admin'  AND (@DivisionCode IS NULL OR @DivisionCode = '0' OR I.Division = @DivisionCode)
+	and (I.InspectionNewOrExist!='Existing' or I.InspectionNewOrExist is null)
+	  AND (
+            (@InstallationType = '1' AND I.InstallationType IN ('Lift', 'Escalator','Lift/Escalator','MultiLift','MultiEscalator')) OR  
+            (@InstallationType = '0' AND I.InstallationType IN ('Line', 'Generating Set','Substation Transformer','Multiple')) OR  
+            (@InstallationType IS NULL)  
+        ) 
+		and I.Active=1 AND (
+            @SearchTxt IS NULL OR 
+            CAST(I.Id AS NVARCHAR) LIKE '%' + @SearchTxt + '%' OR
+            I.InstallationType LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicantType LIKE '%' + @SearchTxt + '%' OR
+            WI.District LIKE '%' + @SearchTxt + '%' OR
+            WI.NameOfOwner LIKE '%' + @SearchTxt + '%' OR
+            WI.NameOfAgency LIKE '%' + @SearchTxt + '%' OR
+            CD.FirmName LIKE '%' + @SearchTxt + '%' OR
+            CONVERT(VARCHAR, I.CreatedDate, 103) LIKE '%' + @SearchTxt + '%' OR
+            I.ApplicationStatus LIKE '%' + @SearchTxt + '%' OR
+            I.TypeOfInspection LIKE '%' + @SearchTxt + '%'
+        )
+	--and I.Id in ('1000430','1000358')
+	order by I.Id desc
+END
+
+
+
+
+
+
+
+
+go

@@ -1,4 +1,5 @@
 ﻿using CEI_PRoject;
+using CEIHaryana.Common;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -243,6 +244,27 @@ namespace CEIHaryana.Admin
         {
             string searchText = txtSearch.Text.Trim();
             GridBind();
+        }
+        private DataTable GetExportData()
+        {
+            DataSet ds = CEI.NeWRequestInspectionForAdmin(
+                Convert.ToString(Session["AdminId"]),
+                "0",
+                "",
+                "");
+
+            return (ds != null && ds.Tables.Count > 0) ? ds.Tables[0] : null;
+        }
+        protected void btnExcel_Click(object sender, ImageClickEventArgs e)
+        {
+            ExportHelper.Run(this, ExportType.Excel, GetExportData,
+                "NewRequestInspection", "New Request Inspection");
+        }
+
+        protected void btnPdf_Click(object sender, ImageClickEventArgs e)
+        {
+            ExportHelper.Run(this, ExportType.Pdf, GetExportData,
+                "NewRequestInspection", "New Request Inspection");
         }
     }
 }
