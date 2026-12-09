@@ -1,5 +1,5 @@
 ﻿using CEI_PRoject;
-using CEIHaryana.Common;
+using CEIHaryana.CommonUtility;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -10,24 +10,31 @@ using System.Web.UI.WebControls;
 
 namespace CEIHaryana.Admin
 {
-    public partial class InProcessRequest : System.Web.UI.Page
+    public partial class NewRequestInspectionForAdmin : System.Web.UI.Page
     {
         CEI CEI = new CEI();
         string LoginId = string.Empty;
         protected void Page_Load(object sender, EventArgs e)
         {
-            if (!IsPostBack)
+            try
             {
-                if (Convert.ToString(Session["AdminId"]) != null && Convert.ToString(Session["AdminId"]) != string.Empty)
+                if (!IsPostBack)
                 {
-                    GridBind();
-                    BindDropDownForDivision();
+                    if (Convert.ToString(Session["AdminId"]) != null && Convert.ToString(Session["AdminId"]) != string.Empty)
+                    {
+                        GridBind();
+                        BindDropDownForDivision();
+                    }
+                    else
+                    {
+                        Session["AdminId"] = "";
+                        Response.Redirect("/AdminLogout.aspx", false);
+                    }
                 }
-                else
-                {
-                    Session["AdminId"] = "";
-                    Response.Redirect("/AdminLogout.aspx", false);
-                }
+            }
+            catch (Exception ex)
+            {
+                Response.Redirect("/AdminLogout.aspx");
             }
         }
         public void GridBind()
@@ -39,7 +46,7 @@ namespace CEIHaryana.Admin
                 string InstallationType = RadioButtonList1.SelectedValue.ToString();
                 string searchText = txtSearch.Text.Trim();
                 DataSet ds = new DataSet();
-                ds = CEI.InProcessRequestInspectionForAdmin(LoginId, id, InstallationType, searchText);
+                ds = CEI.NeWRequestInspectionForAdmin(LoginId, id, InstallationType, searchText);
                 if (ds.Tables.Count > 0)
                 {
                     GridView1.DataSource = ds;
@@ -59,25 +66,6 @@ namespace CEIHaryana.Admin
 
                 //throw;
             }
-
-        }
-        private void BindDropDownForDivision()
-        {
-            try
-            {
-                DataSet dsDivision = new DataSet();
-                dsDivision = CEI.DdlForDivision();
-                ddldivision.DataSource = dsDivision;
-                ddldivision.DataTextField = "HeadOffice";
-                ddldivision.DataValueField = "HeadOffice";
-                ddldivision.DataBind();
-                ddldivision.Items.Insert(0, new ListItem("Select", "0"));
-                dsDivision.Clear();
-            }
-            catch (Exception ex)
-            {
-                //msg.Text = ex.Message;
-            }
         }
         protected void GridView1_RowCommand(object sender, GridViewCommandEventArgs e)
         {
@@ -92,12 +80,12 @@ namespace CEIHaryana.Admin
                 Session["Approval"] = lblApproval.Text.Trim();
                 string id = lblID.Text;
                 Session["InspectionId"] = id;
+
                 //Added By neeraj 22-May-2025
                 if (lblInstallationFor.Text == "Cinema_Videos Talkies")
                 {
                     Response.Redirect("/Admin/CinemaInspectionDetails.aspx", false);
                 }//
-
                 else if (lblInstallationFor.Text == "Lift" || lblInstallationFor.Text == "Escalator" || lblInstallationFor.Text == "Lift/Escalator" || lblInstallationFor.Text == "MultiLift" || lblInstallationFor.Text == "MultiEscalator")
                 {
                     Response.Redirect("/Admin/LiftInspectionDetails.aspx", false);
@@ -137,6 +125,24 @@ namespace CEIHaryana.Admin
             //
 
         }
+        private void BindDropDownForDivision()
+        {
+            try
+            {
+                DataSet dsDivision = new DataSet();
+                dsDivision = CEI.DdlForDivision();
+                ddldivision.DataSource = dsDivision;
+                ddldivision.DataTextField = "HeadOffice";
+                ddldivision.DataValueField = "HeadOffice";
+                ddldivision.DataBind();
+                ddldivision.Items.Insert(0, new ListItem("Select", "0"));
+                dsDivision.Clear();
+            }
+            catch (Exception ex)
+            {
+                //msg.Text = ex.Message;
+            }
+        }
 
         protected void GridView1_PageIndexChanging(object sender, GridViewPageEventArgs e)
         {
@@ -175,6 +181,7 @@ namespace CEIHaryana.Admin
         }
         //
         #region Kalpna siteownerpop up 18-July-2025
+
         protected void binddata(string CreatedBy)
         {
 
@@ -231,7 +238,6 @@ namespace CEIHaryana.Admin
             }
         }
 
-
         #endregion
 
         protected void txtSearch_TextChanged(object sender, EventArgs e)
@@ -239,27 +245,43 @@ namespace CEIHaryana.Admin
             string searchText = txtSearch.Text.Trim();
             GridBind();
         }
+
+        private bool CheckAdminSession()
+        {
+            if (string.IsNullOrWhiteSpace(Convert.ToString(Session["AdminId"])))
+            {
+                Session["AdminId"] = "";
+                Response.Redirect("/AdminLogout.aspx", false);
+                Context.ApplicationInstance.CompleteRequest();
+                return false;
+            }
+
+            return true;
+        }
         private DataTable GetExportData()
         {
-            DataSet ds = CEI.InProcessRequestInspectionForAdmin(
-                Convert.ToString(Session["AdminId"]),
-                "0",
-                "",
-                "");
+            DataSet ds = CEI.ExportInspectionForAdmin("NEW",
+                  Convert.ToString(Session["AdminId"]),
+                  ddldivision.SelectedValue,
+                  RadioButtonList1.SelectedValue,
+                  txtSearch.Text.Trim());
 
             return (ds != null && ds.Tables.Count > 0) ? ds.Tables[0] : null;
         }
-        protected void btnExcel_Click(object sender, ImageClickEventArgs e)
+        protected void ExportButtons1_ExcelClick(object sender, EventArgs e)
         {
+            if (!CheckAdminSession())
+                return;
             ExportHelper.Run(this, ExportType.Excel, GetExportData,
-                "InProcessInspection", "InProcess Inspection");
+                "NewRequestInspection", "New Request Inspection");
         }
 
-        protected void btnPdf_Click(object sender, ImageClickEventArgs e)
+        protected void ExportButtons1_PdfClick(object sender, EventArgs e)
         {
+            if (!CheckAdminSession())
+                return;
             ExportHelper.Run(this, ExportType.Pdf, GetExportData,
-                "InProcessInspection", "InProcess Inspection");
+                "NewRequestInspection", "New Request Inspection");
         }
     }
-
 }

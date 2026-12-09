@@ -1,5 +1,5 @@
 ﻿<%@ Page Title="" Language="C#" MasterPageFile="~/Admin/Admin_Master.Master" AutoEventWireup="true" CodeBehind="InProcessRequest.aspx.cs" Inherits="CEIHaryana.Admin.InProcessRequest" %>
-
+<%@ Register Src="~/UserCPages/ExportButtons.ascx" TagPrefix="uc" TagName="ExportButtons" %>
 <asp:Content ID="Content1" ContentPlaceHolderID="head" runat="server">
     <link rel="shortcut icon" type="image/png" href="/css2/style.min.css" />
     <link rel="stylesheet" href="/css2/style.css" />
@@ -161,22 +161,6 @@
             height: 100% !important;
             width: 100% !important;
         }
-        .export-img-xl {
-            width: 42px;
-            height: 44px;
-            object-fit: contain;
-            cursor: pointer;
-            transition: transform .15s;
-        }
-            .export-img-pdf {
-            width: 42px;
-            height: 44px;
-            object-fit: contain;
-            cursor: pointer;
-            transition: transform .15s;
-        }
-        .export-img-xl:hover { transform: scale(1.15);}
-        .export-img-pdf:hover { transform: scale(1.15);}
     </style>
 
 </asp:Content>
@@ -184,15 +168,7 @@
     <div class="content-wrapper">
         <div class="card" style="box-shadow: rgba(149, 157, 165, 0.2) 0px 8px 24px; border-radius: 5px !important">
             <div class="card-body">
-                <div class="d-flex justify-content-end align-items-center mb-2">
-                    <asp:ImageButton ID="btnExcel" runat="server" CssClass="export-img-xl mr-3"
-                        ImageUrl="~/Assets/excel.png" AlternateText="Excel"
-                        CausesValidation="false" ToolTip="Download Excel" OnClick="btnExcel_Click" />
-                    <asp:ImageButton ID="btnPdf" runat="server" CssClass="export-img-pdf"
-                        ImageUrl="~/Assets/pdf.png" AlternateText="PDF"
-                        CausesValidation="false" ToolTip="Download PDF" OnClick="btnPdf_Click" />
-                </div>
-
+                <uc:ExportButtons ID="ExportButtons1" runat="server" OnExcelClick="ExportButtons1_ExcelClick" OnPdfClick="ExportButtons1_PdfClick" />
                 <div class="row ">
                     <div class="col-sm-4 col-md-4">
                         <h6 class="card-title fw-semibold mb-4">
