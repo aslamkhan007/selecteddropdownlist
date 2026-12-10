@@ -1,0 +1,611 @@
+
+CREATE OR ALTER PROCEDURE [dbo].[sp_GetActiveStaffList]
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT StaffUserId
+    FROM tbl_StaffLogin
+    WHERE status = 1
+    ORDER BY StaffUserId;
+END
+GO
+
+CREATE OR ALTER PROCEDURE [dbo].[sp_DelayedRequestForAdmin]
+(
+    @LoginId          NVARCHAR(50),
+    @Division         NVARCHAR(50)  = NULL,
+    @InstallationType NVARCHAR(50)  = NULL,
+    @SearchTxt        NVARCHAR(100) = NULL,
+    @Officer          NVARCHAR(50)  = NULL
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    DECLARE @Role VARCHAR(20);
+    SELECT @Role = [Role] FROM tbl_LoginMaster WHERE UserID = @LoginId;
+
+    DECLARE @DivisionCode VARCHAR(10);
+    SELECT @DivisionCode = Area FROM tbl_CEIAreaCovered WHERE HeadOffice = @Division;
+
+    SELECT  R.InspectionId, R.Installationfor, R.ApplicantFor, R.AssignTo, R.CreatedBy,
+            R.OwnerName, R.ContractorName, R.PendingDays, R.RequestDate,
+            R.ApplicationStatus, R.TypeOfInspection, R.Stage
+    FROM
+    (
+        SELECT DISTINCT
+            I.Id AS InspectionId,
+            I.InstallationType AS Installationfor,
+            I.ApplicantType AS ApplicantFor,
+            I.AssignTo,
+            I.CreatedBy AS CreatedBy,
+            CASE WHEN (WI.NameOfOwner IS NULL AND WI.NameOfAgency IS NULL)
+                 THEN (SELECT CASE WHEN r.NameOfAgency IS NOT NULL THEN r.NameOfAgency ELSE r.NameOfOwner END
+                       FROM tbl_RegistrationSiteOwner AS r
+                       WHERE r.PANNumber = I.CreatedBy)
+                 ELSE CASE WHEN WI.NameOfAgency != NULL OR WI.NameOfAgency != ''
+                           THEN WI.NameOfAgency
+                           ELSE WI.NameOfOwner END
+            END AS OwnerName,
+            CD.FirmName AS ContractorName,
+            dbo.fn_Common_Calculate_ApplicationPendingDays(CAST(I.Id AS NVARCHAR(50))) AS PendingDays,
+            CONVERT(VARCHAR, I.CreatedDate, 103) AS RequestDate,
+            --CASE WHEN I.ApplicationStatus = 'Submit' THEN 'New' ELSE 'InProcess' END AS ApplicationStatus,
+			I.ApplicationStatus ,
+            I.TypeOfInspection,
+            CASE WHEN I.ApplicationStatus = 'Submit' THEN 'New' ELSE 'InProcess' END AS Stage
+        FROM tbl_Inspection AS I
+        LEFT JOIN tbl_WorkIntimation AS WI ON WI.Id = I.IntimationId
+        LEFT JOIN tbl_ContractorDetails AS CD ON WI.CreatedBy = CD.UserId
+        WHERE I.ApplicationStatus IN ('Submit', 'InProcess')
+          AND @Role = 'Admin'
+          AND (@DivisionCode IS NULL OR @DivisionCode = '0' OR I.Division = @DivisionCode)
+          AND (I.InspectionNewOrExist != 'Existing' OR I.InspectionNewOrExist IS NULL)
+          AND (
+                (@InstallationType = '1' AND I.InstallationType IN ('Lift','Escalator','Lift/Escalator','MultiLift','MultiEscalator'))
+             OR (@InstallationType = '0' AND I.InstallationType IN ('Line','Generating Set','Substation Transformer','Multiple'))
+             OR (@InstallationType IS NULL)
+              )
+          AND I.Active = 1
+          AND (@Officer IS NULL OR @Officer = '0' OR I.AssignTo = @Officer)
+          AND (
+                @SearchTxt IS NULL
+             OR CAST(I.Id AS NVARCHAR) LIKE '%' + @SearchTxt + '%'
+             OR I.InstallationType LIKE '%' + @SearchTxt + '%'
+             OR I.ApplicantType LIKE '%' + @SearchTxt + '%'
+             OR I.TypeOfInspection LIKE '%' + @SearchTxt + '%'
+             OR I.AssignTo LIKE '%' + @SearchTxt + '%'
+             OR WI.District LIKE '%' + @SearchTxt + '%'
+             OR I.Division LIKE '%' + @SearchTxt + '%'
+             OR CD.FirmName LIKE '%' + @SearchTxt + '%'
+             OR WI.NameOfOwner LIKE '%' + @SearchTxt + '%'
+             OR WI.NameOfAgency LIKE '%' + @SearchTxt + '%'
+             OR CONVERT(VARCHAR, I.CreatedDate, 103) LIKE '%' + @SearchTxt + '%'
+             OR CONVERT(VARCHAR, I.ApprovedDate, 103) LIKE '%' + @SearchTxt + '%'
+             OR I.ApplicationStatus LIKE '%' + @SearchTxt + '%'
+              )
+    ) AS R
+    WHERE (R.Stage = 'New'       AND R.PendingDays > 7)
+       OR (R.Stage = 'InProcess' AND R.PendingDays > 30)
+    ORDER BY R.PendingDays DESC, R.InspectionId DESC;
+END
+GO
+
+go
+
+
+
+
+
+CREATE OR ALTER FUNCTION dbo.fn_Common_CalculateLogic_ApplicationPendingDays
+(
+    @ApplicationId NVARCHAR(50),
+    @ApplicationType VARCHAR(13)
+)
+RETURNS INT
+AS
+BEGIN
+
+    DECLARE @TotalPendingDays INT = 0;
+    DECLARE @LastSubmitDate DATE;
+
+    -- Common table variable
+    DECLARE @Logs TABLE
+    (
+        LogId INT,
+        ApplicationId NVARCHAR(50),
+        ApplicationStatus NVARCHAR(50),
+        AuditDate DATETIME
+    );
+
+
+    /*====================================================
+      STEP 1: Source table se data lena
+    ====================================================*/
+
+    -- Licence
+    IF @ApplicationType = 'APP'
+    BEGIN
+
+        INSERT INTO @Logs
+        (
+            LogId,
+            ApplicationId,
+            ApplicationStatus,
+            AuditDate
+        )
+        SELECT
+            LogId,
+            ApplicationId,
+            ApplicationStatus,
+            ActionTakenDate
+        FROM dbo.tbl_Licence_Application_Log
+        WHERE ApplicationId = @ApplicationId
+          AND ApplicationStatus IN ('Submit', 'Return');
+
+    END
+
+    -- Contractor Upgradation
+    ELSE IF @ApplicationType = 'UDC'
+    BEGIN
+
+        INSERT INTO @Logs
+        (
+            LogId,
+            ApplicationId,
+            ApplicationStatus,
+            AuditDate
+        )
+        SELECT
+            LogId,
+            ApplicationId,
+            ApplicationStatus,
+            ISNULL(ModifiedDate, CreatedDate)
+        FROM dbo.tbl_UpgradationOfContractor_Log
+        WHERE ApplicationId = @ApplicationId
+          AND ApplicationStatus IN ('Submit', 'Return')
+          AND ISNULL(ModifiedDate, CreatedDate) IS NOT NULL;
+
+    END
+
+    -- Supervisor Upgradation
+    ELSE IF @ApplicationType = 'UDS'
+    BEGIN
+
+        INSERT INTO @Logs
+        (
+            LogId,
+            ApplicationId,
+            ApplicationStatus,
+            AuditDate
+        )
+        SELECT
+            LogId,
+            ApplicationId,
+            ApplicationStatus,
+            ISNULL(ModifiedDate, CreatedDate)
+        FROM dbo.tbl_UpgradationOfSupervisor_Log
+        WHERE ApplicationId = @ApplicationId
+          AND ApplicationStatus IN ('Submit', 'Return')
+          AND ISNULL(ModifiedDate, CreatedDate) IS NOT NULL;
+
+    END
+		-- INS: Inspection Log
+	ELSE IF @ApplicationType = 'INS'
+		BEGIN
+			INSERT INTO @Logs
+			(
+				LogId,
+				ApplicationId,
+				ApplicationStatus,
+				AuditDate
+			)
+			SELECT
+				LogId,
+				CONVERT(NVARCHAR(50), Id),
+				ApplicationStatus,
+				AuditDate
+			FROM tbl_Inspection_Log
+			WHERE Id = TRY_CONVERT(INT, @ApplicationId)
+			  AND ApplicationStatus IN ('Submit', 'Return')
+		END
+
+
+    ELSE
+    BEGIN
+        RETURN 0;
+    END;
+
+
+    /*====================================================
+      STEP 2: IF BLOCK
+      Return available hai to cycle calculation
+    ====================================================*/
+
+    IF EXISTS
+    (
+        SELECT 1
+        FROM @Logs
+        WHERE ApplicationStatus = 'Return'
+    )
+    BEGIN
+
+        ;WITH RankedLogs AS
+        (
+            SELECT
+                LogId,
+                ApplicationId,
+                ApplicationStatus,
+                AuditDate,
+
+                LAG(ApplicationStatus) OVER
+                (
+                    PARTITION BY ApplicationId
+                    ORDER BY LogId
+                ) AS PrevStatus
+
+            FROM @Logs
+        ),
+
+        -- Consecutive duplicate Submit remove karna
+        DeduplicatedLogs AS
+        (
+            SELECT *
+            FROM RankedLogs
+            WHERE ApplicationStatus <> 'Submit'
+               OR PrevStatus IS NULL
+               OR PrevStatus <> 'Submit'
+        ),
+
+        OrderedLogs AS
+        (
+            SELECT
+                *,
+                ROW_NUMBER() OVER
+                (
+                    PARTITION BY ApplicationId
+                    ORDER BY LogId
+                ) AS RowNum
+            FROM DeduplicatedLogs
+        ),
+
+        SubmitLogs AS
+        (
+            SELECT
+                RowNum,
+                AuditDate AS SubmitDate
+            FROM OrderedLogs
+            WHERE ApplicationStatus = 'Submit'
+        ),
+
+        ReturnLogs AS
+        (
+            SELECT
+                RowNum,
+                AuditDate AS ReturnDate
+            FROM OrderedLogs
+            WHERE ApplicationStatus = 'Return'
+        ),
+
+        -- Har Submit ka next Return match karna
+        MatchedPairs AS
+        (
+            SELECT
+                S.RowNum,
+                S.SubmitDate,
+
+                ISNULL
+                (
+                    R.ReturnDate,
+                    GETDATE()
+                ) AS ReturnOrToday
+
+            FROM SubmitLogs S
+
+            OUTER APPLY
+            (
+                SELECT TOP 1
+                    ReturnDate
+                FROM ReturnLogs R
+                WHERE R.RowNum > S.RowNum
+                ORDER BY R.RowNum
+            ) R
+        ),
+
+        -- Licence SP ke according days calculate karna
+        PendingCalculation AS
+        (
+            SELECT
+                RowNum,
+                SubmitDate,
+                ReturnOrToday,
+				CASE 
+                    WHEN CONVERT(VARCHAR, SubmitDate, 23) = CONVERT(VARCHAR, ReturnOrToday, 23) THEN 0
+                    ELSE DATEDIFF(DAY, SubmitDate, ReturnOrToday + 1)
+                END AS TotalDays,
+
+                (
+                    SELECT COUNT(*)
+                    FROM dbo.tbl_HolidayMaster H
+                    WHERE H.HolidayDate BETWEEN SubmitDate
+                                            AND ReturnOrToday
+                ) AS HolidayCount
+
+            FROM MatchedPairs
+        ),
+
+        -- Previous ReturnDate aur Previous TotalDays
+        WithPrevious AS
+        (
+            SELECT
+                *,
+
+                LAG(ReturnOrToday) OVER
+                (
+                    ORDER BY SubmitDate
+                ) AS PrevReturnDate,
+
+                LAG(TotalDays) OVER
+                (
+                    ORDER BY SubmitDate
+                ) AS PrevTotalDays
+
+            FROM PendingCalculation
+        ),
+
+        -- Same-day overlap adjustment
+        AdjustedCalculation AS
+        (
+            SELECT
+                SubmitDate,
+                ReturnOrToday,
+                TotalDays,
+                HolidayCount,
+                PrevReturnDate,
+
+                CASE
+                    WHEN PrevReturnDate IS NOT NULL
+                         AND CONVERT(VARCHAR, PrevReturnDate, 101) =
+                             CONVERT(VARCHAR, SubmitDate, 101)
+                         AND PrevTotalDays > 0
+
+                    THEN TotalDays - 1
+
+                    ELSE TotalDays
+                END AS AdjustedDays
+
+            FROM WithPrevious
+        )
+
+        -- Final total
+        SELECT
+            @TotalPendingDays =
+                ISNULL(SUM(AdjustedDays - HolidayCount), 0)
+        FROM AdjustedCalculation;
+
+    END
+
+
+    /*====================================================
+      STEP 3: ELSE BLOCK
+      Return nahi hai to MIN SubmitDate se GETDATE()
+    ====================================================*/
+
+    ELSE
+    BEGIN
+
+        SELECT
+            @LastSubmitDate = MIN(AuditDate)
+        FROM @Logs
+        WHERE ApplicationStatus = 'Submit';
+
+
+        SELECT
+            @TotalPendingDays =
+                DATEDIFF(DAY, @LastSubmitDate, GETDATE())
+                -
+                (
+                    SELECT COUNT(*)
+                    FROM dbo.tbl_HolidayMaster
+                    WHERE HolidayDate BETWEEN @LastSubmitDate
+                                           AND GETDATE()
+                );
+
+    END;
+
+
+    /*====================================================
+      STEP 4: Final Output
+    ====================================================*/
+
+    IF @TotalPendingDays < 0
+    BEGIN
+        SET @TotalPendingDays = 0;
+    END;
+
+    RETURN @TotalPendingDays;
+
+END;
+GO
+
+
+go
+
+--SELECT dbo.fn_Common_Calculate_ApplicationPendingDays('App-1583')
+--       AS TotalPendingDays;
+
+--SELECT dbo.fn_Common_Calculate_ApplicationPendingDays('App-2380')
+--       AS TotalPendingDays;
+
+--SELECT dbo.fn_Common_Calculate_ApplicationPendingDays('UDC-69')
+--       AS TotalPendingDays;
+
+--SELECT dbo.fn_Common_Calculate_ApplicationPendingDays('UDS-108')
+--       AS TotalPendingDays;
+
+--SELECT dbo.fn_Common_Calculate_ApplicationPendingDays('1035553')
+--AS TotalPendingDays;
+
+CREATE OR ALTER FUNCTION dbo.fn_Common_Calculate_ApplicationPendingDays
+(
+    @ApplicationId NVARCHAR(50)
+)
+RETURNS INT
+AS
+BEGIN
+
+    DECLARE @TotalPendingDays INT = 0;
+
+    IF @ApplicationId LIKE 'App-%'
+    BEGIN
+
+        SET @TotalPendingDays = dbo.fn_Common_CalculateLogic_ApplicationPendingDays( @ApplicationId,'APP');
+
+    END
+
+    ELSE IF @ApplicationId LIKE 'UDC-%'
+    BEGIN
+
+        SET @TotalPendingDays = dbo.fn_Common_CalculateLogic_ApplicationPendingDays (@ApplicationId,'UDC');
+
+    END
+
+    ELSE IF @ApplicationId LIKE 'UDS-%'
+    BEGIN
+
+        SET @TotalPendingDays = dbo.fn_Common_CalculateLogic_ApplicationPendingDays (@ApplicationId,'UDS');
+
+    END
+
+	ELSE IF @ApplicationId NOT LIKE 'App-%' AND @ApplicationId NOT LIKE 'UDC-%' AND @ApplicationId NOT LIKE 'UDS-%'  AND TRY_CONVERT(INT, @ApplicationId) IS NOT NULL
+	BEGIN
+
+		SET @TotalPendingDays = dbo.fn_Common_CalculateLogic_ApplicationPendingDays(@ApplicationId, 'INS');
+	END
+
+
+    RETURN ISNULL(@TotalPendingDays, 0);
+
+END;
+GO
+
+
+ALTER PROCEDURE [dbo].[sp_Get_ApprovedLicence_Cei_Applications_List]  
+@Status_type NVARCHAR(400) = NULL
+AS  
+BEGIN   
+--Only VoltageLevel function added by navneet
+  SELECT  case when La.LicenceType !='New' then dbo.Fn_GetVoltagelevelforlicense(LA.RegistrationId, LA.Categary)  else '650V' end as VoltageLevel,
+  LA.ApplicationId,LA.RegistrationId,LA.Categary as Categary,
+
+    --Added By Aslam On 19 Nov 2025 To Show SubmitResubmit Status
+  --LA.ApplicationStatus,  
+  Case when LA.ApplicationStatus = 'Submit' and LA.AppCount > 1  then 'ReSubmit' ELSE ApplicationStatus  End ApplicationStatus, 
+  --Convert(varchar,LA.CreatedDate,103) As CreatedDate,
+  --Added By Aslam On 19 Nov 2025 To Show SubmitResubmit Date
+  CONVERT(VARCHAR(100),Case when  LA.AppCount = 1  then LA.CreatedDate  ELSE  LA.ModifiedDate End ,103) AS CreatedDate,
+  --LA.ApplicantName as Name,
+  CASE WHEN la.Categary = 'Contractor' And La.LicenceType = 'New' And La.ApplicationStatus <> 'Approved' THEN (SELECT TOP 1 NameOfCompany  FROM tbl_ContractorApplications WHERE CreatedBy = LA.RegistrationId ORDER BY CreatedDate DESC) 
+       WHEN la.Categary = 'Contractor' And La.LicenceType = 'New' And La.ApplicationStatus = 'Approved' THEN  (SELECT TOP 1 ISNULL(cc.FirmName,'')   FROM tbl_ContractorDetails cc   WHERE cc.UserId = LA.RegistrationId AND cc.Status = 1)
+       WHEN la.Categary = 'Contractor' And La.LicenceType = 'ReNewal'  THEN  (SELECT TOP 1 ISNULL(cc.FirmName,'')   FROM tbl_ContractorDetails cc   WHERE cc.UserId = LA.RegistrationId AND cc.Status = 1)
+  ELSE LA.ApplicantName End as Name,
+
+  LA.District as PermanentDistrict,LA.Assignto,La.LicenceType  
+  FROM tbl_Licence_Application AS LA  
+  WHERE   LA.Status = 1
+                AND ( @Status_type IS NULL
+                      OR LA.ApplicationStatus IN ( SELECT    RTRIM(LTRIM(value))  FROM      STRING_SPLIT(@Status_type, ',') )
+                    )
+	 ORDER BY TRY_CAST(SUBSTRING(LA.ApplicationId, CHARINDEX('-', LA.ApplicationId) + 1, LEN(LA.ApplicationId)) AS INT) DESC
+END  
+go
+
+
+
+
+ALTER PROCEDURE [dbo].[Sp_GetAllUpgradationRequestApprovedOrRejected]
+(
+	@SearchText NVARCHAR(100) = NULL,
+	@Status NVARCHAR(100) = NULL
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+	SELECT ApplicationID, ID, Name, OldCertificate, NewCertificate, CurrentLicenceVoltageLevel, LicenceLevelAppliedFor, Status, ApplicationStatus, CreatedBy, CreatedDate, CONVERT(VARCHAR(10), t.ApprovedDate, 103) AS  ApprovedDate, ApplicationType
+	From (
+        SELECT  
+            ApplicationID, ID, Name,
+            OldCertificateNo AS OldCertificate,
+            NewCertificateNo AS NewCertificate,
+            CurrentLicenceVoltageLevel,
+            ScopeVoltageLevel AS LicenceLevelAppliedFor,
+            Status, ApplicationStatus, CreatedBy,
+            CONVERT(VARCHAR(10), CreatedDate, 103) AS CreatedDate,
+			ApprovedDate,
+            'Supervisor' AS ApplicationType
+        FROM 
+            tbl_UpgradationOfSupervisor 
+        WHERE  
+            Status = 1 
+			--AND ApplicationStatus != 'Submit'
+			AND ( @Status IS NULL OR ApplicationStatus IN (SELECT value FROM STRING_SPLIT(@Status, ',')))
+			  AND (
+                    @SearchText IS NULL OR
+                    ApplicationID LIKE '%' + @SearchText + '%' OR
+                    Name LIKE '%' + @SearchText + '%' OR
+                    OldCertificateNo LIKE '%' + @SearchText + '%' OR
+                    NewCertificateNo LIKE '%' + @SearchText + '%' OR
+                    CurrentLicenceVoltageLevel LIKE '%' + @SearchText + '%' OR
+                    ScopeVoltageLevel LIKE '%' + @SearchText + '%' OR
+                    ApplicationStatus LIKE '%' + @SearchText + '%' OR
+                    CreatedBy LIKE '%' + @SearchText + '%' OR
+                    CONVERT(VARCHAR(10), CreatedDate, 103) LIKE '%' + @SearchText + '%' OR
+                    CONVERT(VARCHAR(10), ApprovedDate, 103) LIKE '%' + @SearchText + '%' OR
+					'Supervisor' like '%' +@SearchText +'%' 
+                )
+
+
+        UNION ALL
+
+        SELECT  
+            ApplicationID, ID, Name,
+            OldCertificate, NewCertificate,
+            CurrentLicenceVoltageLevel,
+            LicenceLevelAppliedFor,
+            Status, ApplicationStatus, CreatedBy,
+            CONVERT(VARCHAR(10), CreatedDate, 103) AS CreatedDate,
+			ApprovedDate,
+            'Contractor' AS ApplicationType
+        FROM 
+            tbl_UpgradationOfContractor 
+        WHERE  
+            Status = 1
+			--AND ApplicationStatus != 'Submit'
+			AND ( @Status IS NULL OR ApplicationStatus IN (SELECT value FROM STRING_SPLIT(@Status, ',')))
+			  AND (
+                   @SearchText IS NULL OR
+                    ApplicationID LIKE '%' + @SearchText + '%' OR
+                    Name LIKE '%' + @SearchText + '%' OR
+                    OldCertificate LIKE '%' + @SearchText + '%' OR
+                    NewCertificate LIKE '%' + @SearchText + '%' OR
+                    CurrentLicenceVoltageLevel LIKE '%' + @SearchText + '%' OR
+                    LicenceLevelAppliedFor LIKE '%' + @SearchText + '%' OR
+                    ApplicationStatus LIKE '%' + @SearchText + '%' OR
+                    CreatedBy LIKE '%' + @SearchText + '%' OR
+                    CONVERT(VARCHAR(10), CreatedDate, 103) LIKE '%' + @SearchText + '%' OR
+                    CONVERT(VARCHAR(10), ApprovedDate, 103) LIKE '%' + @SearchText + '%' OR
+					'Contractor' LIKE '%' + @SearchText + '%'
+                )
+				)
+				as t
+
+        ORDER BY t.ApprovedDate DESC;
+    END
+
+
+go
+
+
+
+
+

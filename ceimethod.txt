@@ -1,0 +1,32 @@
+        #region Officer End Pendency Report
+        public DataSet GetActiveOfficers()
+        {
+            return DBTask.ExecuteDataset(
+                ConfigurationManager.ConnectionStrings["DBConnection"].ToString(),
+                "sp_GetActiveStaffList");
+        }
+
+        public DataSet DelayedRequestForAdmin(string LoginId, string Division = null, string InstallationType = null, string searchText = null, string Officer = null)
+        {
+            return DBTask.ExecuteDataset(
+                ConfigurationManager.ConnectionStrings["DBConnection"].ToString(),
+                "sp_DelayedRequestForAdmin",
+                LoginId,
+                string.IsNullOrEmpty(Division) ? (object)DBNull.Value : Division,
+                string.IsNullOrEmpty(InstallationType) ? (object)DBNull.Value : InstallationType,
+                string.IsNullOrEmpty(searchText) ? (object)DBNull.Value : searchText,
+                string.IsNullOrEmpty(Officer) ? (object)DBNull.Value : Officer);
+        }
+        #endregion
+
+        public DataTable Licence_CEI_Approved_FinalRecommendationList(string statusFilter = null)
+        {
+            object paramValue = string.IsNullOrWhiteSpace(statusFilter) ? (object)DBNull.Value : statusFilter;
+            DataSet ds = DBTask.ExecuteDataset(ConfigurationManager.ConnectionStrings["DBConnection"].ToString(), "sp_Get_ApprovedLicence_Cei_Applications_List", paramValue);
+            return (ds != null && ds.Tables.Count > 0) ? ds.Tables[0] : new DataTable();
+        }
+
+        public DataTable GetAllUpgradationRequestApprovedOrRejected(string searchText = null, string status = null)
+        {
+            return DBTask.ExecuteDataTable(ConfigurationManager.ConnectionStrings["DBConnection"].ToString(), "Sp_GetAllUpgradationRequestApprovedOrRejected", string.IsNullOrEmpty(searchText) ? (object)DBNull.Value : searchText, string.IsNullOrEmpty(status) ? (object)DBNull.Value : status);
+        }
