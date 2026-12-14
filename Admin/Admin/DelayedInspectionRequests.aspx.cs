@@ -311,5 +311,11 @@ namespace CEIHaryana.Admin
                 "DelayedInspectionRequests", "Delayed Inspection Requests");
         }
         #endregion
+        protected void rblReport_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (rblReport.SelectedValue == "LIC")
+                Response.Redirect("/Admin/Licence_Upgrade_OfficerPendency.aspx", false);
+        }
+
     }
 }

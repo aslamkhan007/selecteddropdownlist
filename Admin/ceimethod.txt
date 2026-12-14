@@ -1,0 +1,40 @@
+        #region Officer End Pendency Report
+        public DataSet GetActiveOfficers()
+        {
+            return DBTask.ExecuteDataset(
+                ConfigurationManager.ConnectionStrings["DBConnection"].ToString(),
+                "sp_GetActiveStaffList");
+        }
+
+        public DataSet DelayedRequestForAdmin(string LoginId, string Division = null, string InstallationType = null, string searchText = null, string Officer = null)
+        {
+            return DBTask.ExecuteDataset(
+                ConfigurationManager.ConnectionStrings["DBConnection"].ToString(),
+                "sp_DelayedRequestForAdmin",
+                LoginId,
+                string.IsNullOrEmpty(Division) ? (object)DBNull.Value : Division,
+                string.IsNullOrEmpty(InstallationType) ? (object)DBNull.Value : InstallationType,
+                string.IsNullOrEmpty(searchText) ? (object)DBNull.Value : searchText,
+                string.IsNullOrEmpty(Officer) ? (object)DBNull.Value : Officer);
+        }
+
+
+        public DataSet GetOfficerListWithCEI()
+        {
+            return DBTask.ExecuteDataset(
+                ConfigurationManager.ConnectionStrings["DBConnection"].ToString(),
+                "sp_GetOfficerListWithCEI");
+        }
+
+        public DataSet LicenceUpgradeDelayedForAdmin(string LoginId, string ApplicationType = null, string searchText = null, string Officer = null)
+        {
+            return DBTask.ExecuteDataset(
+                ConfigurationManager.ConnectionStrings["DBConnection"].ToString(),
+                "sp_LicenceUpgradeDelayedForAdmin",
+                LoginId,
+                string.IsNullOrEmpty(ApplicationType) ? (object)DBNull.Value : ApplicationType,
+                string.IsNullOrEmpty(searchText) ? (object)DBNull.Value : searchText,
+                string.IsNullOrEmpty(Officer) ? (object)DBNull.Value : Officer);
+        }
+
+        #endregion

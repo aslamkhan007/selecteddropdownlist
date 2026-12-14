@@ -115,7 +115,7 @@
             padding: 0px 0px 0px 10px !important;
         }
 
-                input#ContentPlaceHolder1_RadioButtonList1_0 {
+        input#ContentPlaceHolder1_RadioButtonList1_0 {
             margin-right: 7px;
         }
 
@@ -127,11 +127,22 @@
         .form-group label {
             font-size: 14px !important;
         }
+
+        .report-switch label {
+            margin-right: 25px;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .report-switch input[type=radio] {
+            margin-right: 7px;
+        }
     </style>
 </asp:Content>
 
 <asp:Content ID="Content2" ContentPlaceHolderID="ContentPlaceHolder1" runat="server">
     <div class="content-wrapper">
+
         <div class="card" style="box-shadow: rgba(149, 157, 165, 0.2) 0px 8px 24px; border-radius: 5px !important">
             <div class="card-body">
 
@@ -144,79 +155,90 @@
                         </h6>
                     </div>
                 </div>
-                                <uc:ExportButtons ID="ExportButtons1" runat="server" OnExcelClick="ExportButtons1_ExcelClick" OnPdfClick="ExportButtons1_PdfClick" />
-
-                <div class="card-body" style="box-shadow: rgba(0, 0, 0, 0.35) 0px 5px 15px; padding: 25px; margin-bottom: 25px; border-radius: 10px; margin-top: 10px;">
-<div class="row">
-
-
-        <!-- Officer -->
-    <div class="col-md-6">
-        <div class="form-group row">
-            <label class="col-sm-3 col-form-label">Officer:</label>
-            <div class="col-sm-9">
-                <asp:DropDownList ID="ddlOfficer" runat="server"
-                    AutoPostBack="true"
-                    OnSelectedIndexChanged="ddlOfficer_SelectedIndexChanged"
-                    CssClass="form-control select-form select2"
-                    Style="width: 100% !important;">
-                </asp:DropDownList>
-            </div>
-        </div>
-    </div>
-
-    <!-- Division -->
-    <div class="col-md-6">
-        <div class="form-group row">
-            <label class="col-sm-3 col-form-label">Division:</label>
-            <div class="col-sm-9">
-                <asp:DropDownList ID="ddldivision" runat="server"
-                    AutoPostBack="true"
-                    OnSelectedIndexChanged="ddldivision_SelectedIndexChanged"
-                    CssClass="form-control select-form select2"
-                    Style="width: 100% !important;">
-                </asp:DropDownList>
-            </div>
-        </div>
-    </div>
-
-
-
-    <!-- Search -->
-    <div class="col-md-6">
-        <div class="form-group row">
-            <label class="col-sm-3 col-form-label">Search:</label>
-            <div class="col-sm-9">
-                <asp:TextBox ID="txtSearch" runat="server"
-                    CssClass="form-control"
-                    Font-Size="15px"
-                    AutoPostBack="true"
-                    OnTextChanged="txtSearch_TextChanged">
-                </asp:TextBox>
-            </div>
-        </div>
-    </div>
-
-    <!-- Type -->
-    <div class="col-md-6">
-        <div class="form-group row">
-            <label class="col-sm-3 col-form-label">Type:</label>
-            <div class="col-sm-9">
-                <asp:RadioButtonList ID="RadioButtonList1"
-                    AutoPostBack="true"
-                    runat="server"
-                    RepeatDirection="Horizontal"
-                    RepeatLayout="Flow"
-                    OnSelectedIndexChanged="RadioButtonList1_SelectedIndexChanged"
-                    CssClass="radio-type-list">
-                    <asp:ListItem Text="Lift/Escalator" Value="1"></asp:ListItem>
-                    <asp:ListItem Text="Line/Substation/Generating Set" Value="0"></asp:ListItem>
+            <uc:ExportButtons ID="ExportButtons1" runat="server" OnExcelClick="ExportButtons1_ExcelClick" OnPdfClick="ExportButtons1_PdfClick" />
+            <div class="card" style="box-shadow: rgba(149,157,165,0.2) 0px 8px 24px; border-radius: 5px !important; margin-bottom: 10px;">
+            <div class="card-body" style="padding: 12px 25px;">
+                <asp:RadioButtonList ID="rblReport" runat="server" AutoPostBack="true"
+                    RepeatDirection="Horizontal" RepeatLayout="Flow" CssClass="report-switch"
+                    OnSelectedIndexChanged="rblReport_SelectedIndexChanged">
+                    <asp:ListItem Text="Inspection" Value="INS" Selected="True"></asp:ListItem>
+                    <asp:ListItem Text="Licence &amp; Upgradation" Value="LIC"></asp:ListItem>
                 </asp:RadioButtonList>
             </div>
         </div>
-    </div>
 
-</div>
+
+                <div class="card-body" style="box-shadow: rgba(0, 0, 0, 0.35) 0px 5px 15px; padding: 25px; margin-bottom: 25px; border-radius: 10px; margin-top: 10px;">
+                    <div class="row">
+
+
+                        <!-- Officer -->
+                        <div class="col-md-6">
+                            <div class="form-group row">
+                                <label class="col-sm-3 col-form-label">Officer:</label>
+                                <div class="col-sm-9">
+                                    <asp:DropDownList ID="ddlOfficer" runat="server"
+                                        AutoPostBack="true"
+                                        OnSelectedIndexChanged="ddlOfficer_SelectedIndexChanged"
+                                        CssClass="form-control select-form select2"
+                                        Style="width: 100% !important;">
+                                    </asp:DropDownList>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Division -->
+                        <div class="col-md-6">
+                            <div class="form-group row">
+                                <label class="col-sm-3 col-form-label">Division:</label>
+                                <div class="col-sm-9">
+                                    <asp:DropDownList ID="ddldivision" runat="server"
+                                        AutoPostBack="true"
+                                        OnSelectedIndexChanged="ddldivision_SelectedIndexChanged"
+                                        CssClass="form-control select-form select2"
+                                        Style="width: 100% !important;">
+                                    </asp:DropDownList>
+                                </div>
+                            </div>
+                        </div>
+
+
+
+                        <!-- Search -->
+                        <div class="col-md-6">
+                            <div class="form-group row">
+                                <label class="col-sm-3 col-form-label">Search:</label>
+                                <div class="col-sm-9">
+                                    <asp:TextBox ID="txtSearch" runat="server"
+                                        CssClass="form-control"
+                                        Font-Size="15px"
+                                        AutoPostBack="true"
+                                        OnTextChanged="txtSearch_TextChanged">
+                                    </asp:TextBox>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Type -->
+                        <div class="col-md-6">
+                            <div class="form-group row">
+                                <label class="col-sm-3 col-form-label">Type:</label>
+                                <div class="col-sm-9">
+                                    <asp:RadioButtonList ID="RadioButtonList1"
+                                        AutoPostBack="true"
+                                        runat="server"
+                                        RepeatDirection="Horizontal"
+                                        RepeatLayout="Flow"
+                                        OnSelectedIndexChanged="RadioButtonList1_SelectedIndexChanged"
+                                        CssClass="radio-type-list">
+                                        <asp:ListItem Text="Lift/Escalator" Value="1"></asp:ListItem>
+                                        <asp:ListItem Text="Line/Substation/Generating Set" Value="0"></asp:ListItem>
+                                    </asp:RadioButtonList>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
 
                     <div class="row">
                         <div class="col-md-12">
@@ -397,7 +419,7 @@
                                                 </div>
                                                 <div class="col-md-4" style="margin-top: 45px;">
                                                     <label>Copy of PanNumber</label>
-                                                    <asp:LinkButton ID="LnkDocumemtPath" runat="server" OnClick="LnkDocumemtPath_Click"> View document </asp:LinkButton>
+                                                    <asp:LinkButton ID="LnkDocumemtPath" runat="server" OnClick="LnkDocumemtPath_Click">View document </asp:LinkButton>
                                                 </div>
                                             </div>
                                         </div>
