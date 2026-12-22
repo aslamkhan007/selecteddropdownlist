@@ -1,0 +1,71 @@
+
+
+CREATE TABLE [dbo].[tbl_Cis_District_Master](
+	[Id] [int] IDENTITY(1,1) NOT NULL,
+	[LGD_Code] [nvarchar](150) NULL,
+	[DistrictName] [nvarchar](150) NULL,
+	[Status] [nvarchar](10) NULL,
+	[Created_Dt] [datetime] NULL
+) ON [PRIMARY]
+GO
+
+INSERT INTO [dbo].[tbl_Cis_District_Master]
+(LGD_Code, DistrictName, Status, Created_Dt)
+VALUES
+('70', 'Ambala', '1', GETDATE()),
+
+('71', 'Bhiwani', '1', GETDATE()),
+
+('88', 'Charkhi Dadri', '1', GETDATE()),
+
+('72', 'Faridabad', '1', GETDATE()),
+
+('73', 'Fatehabad', '1', GETDATE()),
+
+('74', 'Gurugram-I', '1', GETDATE()),
+
+('74', 'Gurugram-II', '1', GETDATE()),
+
+('75', 'Hisar', '1', GETDATE()),
+
+('76', 'Jhajjar', '1', GETDATE()),
+
+('77', 'Jind', '1', GETDATE()),
+
+('78', 'Kaithal', '1', GETDATE()),
+
+('79', 'Karnal', '1', GETDATE()),
+
+('80', 'Kurukshetra', '1', GETDATE()),
+
+('87', 'Mewat', '1', GETDATE()),
+
+('81', 'Narnaul', '1', GETDATE()),
+
+('89', 'Palwal', '1', GETDATE()),
+
+('82', 'Panchkula', '1', GETDATE()),
+
+('83', 'Panipat', '1', GETDATE()),
+
+('84', 'Rewari', '1', GETDATE()),
+
+('85', 'Rohtak', '1', GETDATE()),
+
+('86', 'Sirsa', '1', GETDATE()),
+
+('89', 'Sonipat', '1', GETDATE()),
+
+('90', 'Yamunanagar', '1', GETDATE()),
+
+('81', 'Mahendragarh', '1', GETDATE()),
+
+('87', 'NUH', '1', GETDATE());
+
+GO
+
+--- Gurugram-I / Gurugram-II → 74
+--- Mewat / NUH → 87
+--- Narnaul / Mahendragarh → 81
+--- Fatehabad → 73
+--- Palwal → 89 (provisional mapping; JSON mein Palwal nahi tha, isliye execution se pehle verify kar lein).

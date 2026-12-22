@@ -1,0 +1,49 @@
+
+CREATE TABLE [dbo].[tbl_Cis_Service_Master]
+(
+    [Id] INT NOT NULL PRIMARY KEY,
+    [Department_Id] INT NULL,
+    [Service_Code] NVARCHAR(MAX) NULL,
+    [Service_Name] NVARCHAR(MAX) NULL,
+    [Risk_Category] NVARCHAR(50) NULL,
+    [Self_Verification_Allowed] BIT NULL,
+    [Status] INT NULL,
+    [Created_By] INT NULL,
+    [Created_Date] DATETIME NULL
+);
+GO
+
+
+INSERT INTO [dbo].[tbl_Cis_Service_Master]
+(Id, Department_Id, Service_Code, Service_Name, Risk_Category, Self_Verification_Allowed, Status, Created_By, Created_Date)
+VALUES
+(121, 22, 'APPROVAL_OF_SINGLE_LINE_DIAGRAM_SLD_OF_ELECTRICAL_PLAN_SYSTEM', 'New : Approval of Single line Diagram (SLD) of electrical Plan/System', 'Medium', 0, 1, 1, GETDATE());
+
+INSERT INTO [dbo].[tbl_Cis_Service_Master]
+(Id, Department_Id, Service_Code, Service_Name, Risk_Category, Self_Verification_Allowed, Status, Created_By, Created_Date)
+VALUES
+(122, 22, 'INSPECTION_OF_EXISTING_ELECTRICAL_INSTALLATIONS_PERIODICAL_SUBSTATION_GENERATING_UNITS_SOLAR_POWER_P', 'New : Inspection of existing electrical installations/Periodical (Sub Station, Generating units(Solar Power plants, turbines, DG Sets and other2. s) and Lines', 'High', 0, 1, 1, GETDATE());
+
+INSERT INTO [dbo].[tbl_Cis_Service_Master]
+(Id, Department_Id, Service_Code, Service_Name, Risk_Category, Self_Verification_Allowed, Status, Created_By, Created_Date)
+VALUES
+(123, 22, 'INSPECTION_OF_NEW_ELECTRICAL_INSTALLATIONS_SUBSTATION_GENERATING_UNITS_SOLAR_POWER_PLANTS_TURBINES_D', 'New : Inspection of new electrical installations (Sub Station, Generating units(Solar Power plants, turbines, DG Sets and others) and Lines', 'High', 0, 1, 1, GETDATE());
+
+INSERT INTO [dbo].[tbl_Cis_Service_Master]
+(Id, Department_Id, Service_Code, Service_Name, Risk_Category, Self_Verification_Allowed, Status, Created_By, Created_Date)
+VALUES
+(124, 22, 'REGISTRATION_OF_NEW_LIFT', 'Registration of New Lift', 'Medium', 0, 1, 1, GETDATE());
+
+INSERT INTO [dbo].[tbl_Cis_Service_Master]
+(Id, Department_Id, Service_Code, Service_Name, Risk_Category, Self_Verification_Allowed, Status, Created_By, Created_Date)
+VALUES
+(125, 22, 'RENEWAL_OF_LIFT', 'Renewal of Lift', 'Medium', 0, 1, 1, GETDATE());
+
+INSERT INTO [dbo].[tbl_Cis_Service_Master]
+(Id, Department_Id, Service_Code, Service_Name, Risk_Category, Self_Verification_Allowed, Status, Created_By, Created_Date)
+VALUES
+(158, 22, 'SWS-003', 'Home Cleaning', 'High', 0, 1, 1, GETDATE());
+
+GO
+
+select * From tbl_Cis_Service_Master
