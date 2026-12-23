@@ -1,0 +1,568 @@
+/* =====================================================================
+   Inspection Push - FULL script (SQL Server 2016 SP1 or later)
+   Safe to run again. Needs: tbl_Inspection, tbl_SingleLineDiagram,
+   tbl_IndustryServices_IncomingJson_Log, tbl_StaffLogin,
+   tbl_Cis_Service_Master, tbl_Cis_District_Master
+   ===================================================================== */
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+
+/* ---------- 1. TABLES ---------- */
+IF OBJECT_ID('dbo.tbl_InspPush_Record') IS NULL
+CREATE TABLE dbo.tbl_InspPush_Record
+(
+    RecordId             INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    InspectionId         INT            NOT NULL,   -- tbl_Inspection.Id or SLD_ID
+    ServiceKey           VARCHAR(30)    NOT NULL,
+    ExternalInspectionId NVARCHAR(50)   NOT NULL,   -- same as InspectionId
+    PayloadJson          NVARCHAR(MAX)  NOT NULL,
+    [Status]             VARCHAR(15)    NOT NULL DEFAULT 'Pending',
+    AttemptCount         INT            NOT NULL DEFAULT 0,
+    DryRunDone           BIT            NOT NULL DEFAULT 0,
+    LastBatchId          INT            NULL,
+    RequestNumber        NVARCHAR(100)  NULL,
+    LastError            NVARCHAR(2000) NULL,
+    LastResponseJson     NVARCHAR(MAX)  NULL,
+    LoadedOn             DATETIME       NOT NULL DEFAULT GETDATE(),
+    LastPushedOn         DATETIME       NULL,
+    ApplicationStatus    NVARCHAR(50)   NOT NULL DEFAULT 'Approved',
+    INDEX IX_InspPush_Record_Pick (ServiceKey, [Status], RecordId),
+    INDEX IX_InspPush_Record (InspectionId, ServiceKey)
+);
+GO
+
+-- upgrade of an existing table
+IF EXISTS (SELECT 1 FROM sys.key_constraints WHERE name = 'UQ_InspPush_Record')
+    ALTER TABLE dbo.tbl_InspPush_Record DROP CONSTRAINT UQ_InspPush_Record;
+GO
+IF COL_LENGTH('dbo.tbl_InspPush_Record', 'ApplicationStatus') IS NULL
+BEGIN
+    ALTER TABLE dbo.tbl_InspPush_Record
+        ADD ApplicationStatus NVARCHAR(50) NOT NULL DEFAULT 'Approved';
+    -- one time: never-sent rows had hardcoded payload, they get reloaded
+    DELETE dbo.tbl_InspPush_Record WHERE [Status] = 'Pending' AND AttemptCount = 0;
+END
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_InspPush_Record'
+               AND object_id = OBJECT_ID('dbo.tbl_InspPush_Record'))
+    CREATE INDEX IX_InspPush_Record ON dbo.tbl_InspPush_Record (InspectionId, ServiceKey);
+GO
+
+IF OBJECT_ID('dbo.tbl_InspPush_Batch') IS NULL
+CREATE TABLE dbo.tbl_InspPush_Batch
+(
+    BatchId      INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    ServiceKey   VARCHAR(30)    NOT NULL,
+    IsDryRun     BIT            NOT NULL,
+    [Status]     VARCHAR(15)    NOT NULL DEFAULT 'Created',
+    TotalRecords INT            NOT NULL DEFAULT 0,
+    SuccessCount INT            NOT NULL DEFAULT 0,
+    FailCount    INT            NOT NULL DEFAULT 0,
+    ApiBatchId   INT            NULL,
+    HttpStatus   INT            NULL,
+    RequestJson  NVARCHAR(MAX)  NULL,
+    ResponseJson NVARCHAR(MAX)  NULL,
+    ErrorMessage NVARCHAR(2000) NULL,
+    StartedOn    DATETIME       NOT NULL DEFAULT GETDATE(),
+    CompletedOn  DATETIME       NULL
+);
+GO
+
+IF OBJECT_ID('dbo.tbl_InspPush_Log') IS NULL
+CREATE TABLE dbo.tbl_InspPush_Log
+(
+    LogId                INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    BatchId              INT            NOT NULL,
+    RecordId             INT            NOT NULL,
+    InspectionId         INT            NOT NULL,
+    ServiceKey           VARCHAR(30)    NOT NULL,
+    ExternalInspectionId NVARCHAR(50)   NOT NULL,
+    AttemptNo            INT            NOT NULL,
+    IndexInBatch         INT            NOT NULL,
+    [Status]             VARCHAR(15)    NOT NULL DEFAULT 'Queued',
+    Result               NVARCHAR(100)  NULL,
+    RequestNumber        NVARCHAR(100)  NULL,
+    ErrorMessage         NVARCHAR(2000) NULL,
+    RecordResponseJson   NVARCHAR(MAX)  NULL,
+    CreatedOn            DATETIME       NOT NULL DEFAULT GETDATE(),
+    INDEX IX_InspPush_Log_Batch (BatchId, IndexInBatch),
+    INDEX IX_InspPush_Log_Record (RecordId)
+);
+GO
+
+IF OBJECT_ID('dbo.tbl_InspPush_ApiLog') IS NULL
+CREATE TABLE dbo.tbl_InspPush_ApiLog
+(
+    Id           BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    RunId        UNIQUEIDENTIFIER NOT NULL,
+    ServiceKey   NVARCHAR(30)  NULL,
+    BatchId      INT           NULL,
+    Method       VARCHAR(10)   NOT NULL,
+    Url          NVARCHAR(300) NOT NULL,
+    DryRun       BIT           NOT NULL,
+    RequestJson  NVARCHAR(MAX) NULL,
+    ResponseJson NVARCHAR(MAX) NULL,
+    HttpStatus   INT           NULL,
+    Error        NVARCHAR(MAX) NULL,
+    DurationMs   INT           NULL,
+    CreatedDate  DATETIME      NOT NULL DEFAULT GETDATE()
+);
+GO
+
+/* ---------- 2. SOURCE VIEW ---------- */
+CREATE OR ALTER VIEW dbo.vw_InspPush_Source
+AS
+WITH src AS
+(
+    SELECT
+        ServiceKey = CASE
+            WHEN x.IsLift = 1 AND i.TypeOfInspection = 'New'      THEN 'LIFT_NEW'
+            WHEN x.IsLift = 1 AND i.TypeOfInspection = 'Periodic' THEN 'LIFT_PERIODIC'
+            WHEN x.IsLift = 0 AND i.TypeOfInspection = 'New'      THEN 'NEW_INSP'
+            ELSE 'PERIODIC_INSP' END,
+        InspectionId      = CAST(i.Id AS bigint),
+        ApplicationStatus = CAST(i.ApplicationStatus AS nvarchar(50)),
+        District          = i.District,
+        ApprovedBy        = i.ApprovedBy,
+        ApprovedDate      = i.ApprovedDate,
+        InspectionDate    = i.InspectionDate,
+        MemoNo            = i.MemoNo,
+        Remarks           = CAST(i.Suggestion AS nvarchar(2000)),
+        DocumentPath      = CAST(NULL AS nvarchar(500))
+    FROM dbo.tbl_Inspection i
+    CROSS APPLY (SELECT IsLift = CASE WHEN i.InstallationType IN
+                    ('Lift','Escalator','MultiLift','MultiEscalator','Lift/Escalator')
+                    THEN 1 ELSE 0 END) x
+    WHERE i.UserType = 'industry'
+      AND i.ApplicationStatus = 'Approved'
+      AND i.TypeOfInspection IN ('New','Periodic')
+
+    UNION ALL
+
+    SELECT 'SLD_NEW', CAST(s.SLD_ID AS bigint), CAST(s.Status_type AS nvarchar(50)),
+           NULL, N'CEI', s.ApprovedOrRejectedDate, NULL, NULL,
+           CAST(s.Remarks AS nvarchar(2000)), s.SLDApproved
+    FROM dbo.tbl_SingleLineDiagram s
+    WHERE s.UserType = 'industry'
+      AND s.Status_type = 'Approved'
+)
+SELECT
+    src.ServiceKey, src.InspectionId, sm.Service_Code AS ServiceCode, src.ApplicationStatus,
+    l.cafpin AS caf_id, l.businessentity AS unit_name, l.[address] AS unit_address,
+    l.businessentity AS company_name, d.LGD_Code AS district_lgd_code,
+    src.InspectionDate, src.ApprovedDate, src.MemoNo, src.Remarks, src.DocumentPath,
+    src.ApprovedBy AS StaffUserId, st.StaffName, st.Designation, st.Email, st.ContactNo,
+    st.[Status] AS StaffStatus
+FROM src
+LEFT JOIN dbo.tbl_Cis_Service_Master sm
+    ON sm.Id = CASE src.ServiceKey
+        WHEN 'SLD_NEW' THEN 121  WHEN 'PERIODIC_INSP' THEN 122
+        WHEN 'NEW_INSP' THEN 123 WHEN 'LIFT_NEW' THEN 124
+        WHEN 'LIFT_PERIODIC' THEN 125 END
+OUTER APPLY
+(
+    SELECT TOP (1) j.cafpin, j.businessentity, j.[address], j.project_site_district
+    FROM dbo.tbl_IndustryServices_IncomingJson_Log j
+    WHERE j.InspectionId = src.InspectionId
+    ORDER BY j.Id DESC
+) l
+OUTER APPLY
+(
+    SELECT TOP (1) m.LGD_Code
+    FROM dbo.tbl_Cis_District_Master m
+    WHERE m.DistrictName IN (l.project_site_district, src.District)
+       OR m.LGD_Code = l.project_site_district
+    ORDER BY CASE WHEN m.DistrictName = l.project_site_district
+                    OR m.LGD_Code = l.project_site_district THEN 0 ELSE 1 END
+) d
+OUTER APPLY
+(
+    SELECT TOP (1) t.StaffName, t.Designation, t.Email, t.ContactNo, t.[Status]
+    FROM dbo.tbl_StaffLogin t
+    WHERE t.StaffUserId = src.ApprovedBy
+    ORDER BY t.Id DESC
+) st;
+GO
+
+/* ---------- 3. LOAD ---------- */
+IF OBJECT_ID('dbo.usp_InspPush_Load', 'P') IS NOT NULL DROP PROCEDURE dbo.usp_InspPush_Load;
+GO
+CREATE PROCEDURE dbo.usp_InspPush_Load
+    @ServiceKey VARCHAR(30)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @ServiceKey NOT IN ('NEW_INSP','PERIODIC_INSP','LIFT_NEW','LIFT_PERIODIC','SLD_NEW')
+    BEGIN
+        RAISERROR('Unknown ServiceKey', 16, 1);
+        RETURN;
+    END
+
+    DECLARE @SiteUrl NVARCHAR(200) = NULL;   -- TODO: public site url (without ending /)
+
+    SELECT
+        v.InspectionId,
+        v.ApplicationStatus,
+        CanSend = CASE WHEN v.caf_id IS NULL OR v.ServiceCode IS NULL THEN 0 ELSE 1 END,
+        PayloadJson =
+        (
+            SELECT
+                CAST(v.InspectionId AS NVARCHAR(20))         AS external_inspection_id,
+                CASE v.ApplicationStatus WHEN 'Approved' THEN 'Completed'
+                     ELSE v.ApplicationStatus END            AS [status],
+                v.caf_id                                     AS caf_id,
+                'FAC-' + CAST(v.InspectionId AS VARCHAR(20)) AS [unit.external_unit_id],  -- TODO confirm
+                CAST(NULL AS VARCHAR(50))                    AS [unit.sws_unit_id],
+                v.unit_name                                  AS [unit.unit_name],
+                v.unit_address                               AS [unit.address],
+                v.district_lgd_code                          AS [unit.district_lgd_code],
+                CAST(NULL AS VARCHAR(10))                    AS [unit.pin_code],
+                v.company_name                               AS [industry.company_name],
+                CAST(NULL AS VARCHAR(30))                    AS [industry.cin_number],
+                JSON_QUERY((
+                    SELECT v.ServiceCode          AS service_code,
+                           'Compliant'            AS [finding.status],
+                           ISNULL(v.Remarks, '')  AS [finding.notes]
+                    FOR JSON PATH, INCLUDE_NULL_VALUES
+                ))                                           AS services,
+                v.StaffName                                  AS [inspector.name],
+                v.ContactNo                                  AS [inspector.mobile],
+                v.Email                                      AS [inspector.email],
+                v.StaffUserId                                AS [inspector.employee_id],
+                v.Designation                                AS [inspector.designation],
+                CONVERT(CHAR(10), ISNULL(v.InspectionDate, v.ApprovedDate), 23) AS [report.inspection_date],
+                'Compliant'                                  AS [report.overall_compliance_status],
+                ISNULL(i.InspectionRemarks, '')              AS [report.general_remarks],
+                @SiteUrl + v.DocumentPath                    AS [report.report_url],
+                JSON_QUERY('[]')                             AS [report.evidence]
+            FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES
+        )
+    INTO #src
+    FROM dbo.vw_InspPush_Source v
+    LEFT JOIN dbo.tbl_Inspection i
+        ON i.Id = v.InspectionId AND v.ServiceKey <> 'SLD_NEW'
+    WHERE v.ServiceKey = @ServiceKey;
+
+    UPDATE dbo.tbl_InspPush_Record SET [Status] = 'Pending'
+    WHERE ServiceKey = @ServiceKey AND [Status] = 'Failed';
+    DECLARE @Retried INT = @@ROWCOUNT;
+
+    UPDATE dbo.tbl_InspPush_Record SET DryRunDone = 0
+    WHERE ServiceKey = @ServiceKey AND [Status] = 'Pending';
+
+    UPDATE r
+    SET PayloadJson = s.PayloadJson,
+        ExternalInspectionId = CAST(r.InspectionId AS NVARCHAR(20))
+    FROM dbo.tbl_InspPush_Record r
+    JOIN #src s ON s.InspectionId = r.InspectionId AND s.ApplicationStatus = r.ApplicationStatus
+    WHERE r.ServiceKey = @ServiceKey AND r.[Status] = 'Pending' AND s.CanSend = 1;
+
+    INSERT dbo.tbl_InspPush_Record
+        (InspectionId, ServiceKey, ApplicationStatus, ExternalInspectionId, PayloadJson)
+    SELECT s.InspectionId, @ServiceKey, s.ApplicationStatus,
+           CAST(s.InspectionId AS NVARCHAR(20)), s.PayloadJson
+    FROM #src s
+    WHERE s.CanSend = 1
+      AND NOT EXISTS (SELECT 1 FROM dbo.tbl_InspPush_Record r
+                      WHERE r.InspectionId = s.InspectionId
+                        AND r.ServiceKey = @ServiceKey
+                        AND r.ApplicationStatus = s.ApplicationStatus);
+    DECLARE @Inserted INT = @@ROWCOUNT;
+
+    SELECT @Inserted AS InsertedCount,
+           (SELECT COUNT(*) FROM #src WHERE CanSend = 0) AS SkippedNoCafOrServiceCode,
+           @Retried AS RetriedFailed;
+END
+GO
+
+/* ---------- 4. GET BATCH ---------- */
+IF OBJECT_ID('dbo.usp_InspPush_GetBatch', 'P') IS NOT NULL DROP PROCEDURE dbo.usp_InspPush_GetBatch;
+GO
+CREATE PROCEDURE dbo.usp_InspPush_GetBatch
+    @ServiceKey VARCHAR(30),
+    @BatchSize  INT = 500,
+    @DryRun     BIT = 0
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    IF @BatchSize > 500 SET @BatchSize = 500;
+    IF @BatchSize < 1   SET @BatchSize = 1;
+
+    DECLARE @BatchId INT, @Json NVARCHAR(MAX), @Cnt INT;
+    DECLARE @Pick TABLE
+    (
+        Idx INT IDENTITY(0,1) PRIMARY KEY,
+        RecordId INT, InspectionId INT, Ext NVARCHAR(50), Payload NVARCHAR(MAX), AttemptNo INT
+    );
+
+    BEGIN TRAN;
+
+    INSERT @Pick (RecordId, InspectionId, Ext, Payload, AttemptNo)
+    SELECT TOP (@BatchSize) RecordId, InspectionId, ExternalInspectionId, PayloadJson, AttemptCount + 1
+    FROM dbo.tbl_InspPush_Record WITH (UPDLOCK, READPAST)
+    WHERE ServiceKey = @ServiceKey
+      AND [Status] = 'Pending'
+      AND (@DryRun = 0 OR DryRunDone = 0)
+    ORDER BY AttemptCount, RecordId;
+
+    SET @Cnt = @@ROWCOUNT;
+
+    IF @Cnt = 0
+    BEGIN
+        COMMIT;
+        SELECT CAST(0 AS INT) AS BatchId, CAST(NULL AS NVARCHAR(MAX)) AS RequestJson;
+        RETURN;
+    END
+
+    SET @Json = '{"dry_run":' + CASE WHEN @DryRun = 1 THEN 'true' ELSE 'false' END
+              + ',"inspections":['
+              + STUFF((SELECT ',' + Payload FROM @Pick ORDER BY Idx
+                       FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 1, '')
+              + ']}';
+
+    INSERT dbo.tbl_InspPush_Batch (ServiceKey, IsDryRun, TotalRecords, RequestJson)
+    VALUES (@ServiceKey, @DryRun, @Cnt, @Json);
+    SET @BatchId = SCOPE_IDENTITY();
+
+    INSERT dbo.tbl_InspPush_Log (BatchId, RecordId, InspectionId, ServiceKey, ExternalInspectionId, AttemptNo, IndexInBatch)
+    SELECT @BatchId, RecordId, InspectionId, @ServiceKey, Ext, AttemptNo, Idx FROM @Pick;
+
+    IF @DryRun = 0
+        UPDATE r
+        SET [Status] = 'InProgress', AttemptCount = AttemptCount + 1,
+            LastBatchId = @BatchId, LastPushedOn = GETDATE()
+        FROM dbo.tbl_InspPush_Record r
+        JOIN @Pick p ON p.RecordId = r.RecordId;
+    ELSE
+        UPDATE r SET LastBatchId = @BatchId
+        FROM dbo.tbl_InspPush_Record r
+        JOIN @Pick p ON p.RecordId = r.RecordId;
+
+    COMMIT;
+
+    SELECT @BatchId AS BatchId, @Json AS RequestJson;
+END
+GO
+
+/* ---------- 5. SAVE RESPONSE ---------- */
+IF OBJECT_ID('dbo.usp_InspPush_SaveResponse', 'P') IS NOT NULL DROP PROCEDURE dbo.usp_InspPush_SaveResponse;
+GO
+CREATE PROCEDURE dbo.usp_InspPush_SaveResponse
+    @BatchId      INT,
+    @HttpStatus   INT            = NULL,
+    @ResponseJson NVARCHAR(MAX)  = NULL,
+    @Error        NVARCHAR(2000) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    DECLARE @IsDry BIT, @CallFailed BIT = 0, @CallError NVARCHAR(2000) = NULL, @ApiBatchId INT = NULL;
+
+    SELECT @IsDry = IsDryRun FROM dbo.tbl_InspPush_Batch WHERE BatchId = @BatchId;
+    IF @IsDry IS NULL
+    BEGIN
+        RAISERROR('Batch not found', 16, 1);
+        RETURN;
+    END
+
+    IF @Error IS NOT NULL
+        SELECT @CallFailed = 1, @CallError = @Error;
+    ELSE IF @HttpStatus IS NULL OR @HttpStatus NOT BETWEEN 200 AND 299
+        SELECT @CallFailed = 1,
+               @CallError = 'HTTP ' + ISNULL(CAST(@HttpStatus AS VARCHAR(10)), '?') + ': ' + LEFT(ISNULL(@ResponseJson, ''), 1500);
+    ELSE IF ISJSON(@ResponseJson) <> 1
+        SELECT @CallFailed = 1, @CallError = 'Response is not valid JSON: ' + LEFT(ISNULL(@ResponseJson, ''), 1500);
+    ELSE IF LOWER(ISNULL(JSON_VALUE(@ResponseJson, '$.status'), 'success')) IN ('error', 'failed', 'fail')
+        SELECT @CallFailed = 1,
+               @CallError = LEFT(ISNULL(JSON_VALUE(@ResponseJson, '$.message'), 'API returned status=error'), 2000);
+
+    IF @CallFailed = 0
+        SET @ApiBatchId = TRY_CAST(JSON_VALUE(@ResponseJson, '$.batch_id') AS INT);
+
+    CREATE TABLE #res
+    (
+        LogId INT PRIMARY KEY, RecordId INT, Result NVARCHAR(100), RequestNumber NVARCHAR(100),
+        Ok BIT, Err NVARCHAR(2000), Rec NVARCHAR(MAX)
+    );
+
+    IF @CallFailed = 1
+    BEGIN
+        INSERT #res (LogId, RecordId, Result, RequestNumber, Ok, Err, Rec)
+        SELECT LogId, RecordId, NULL, NULL, 0, @CallError, NULL
+        FROM dbo.tbl_InspPush_Log WHERE BatchId = @BatchId AND [Status] = 'Queued';
+    END
+    ELSE
+    BEGIN
+        ;WITH r AS
+        (
+            SELECT * FROM OPENJSON(@ResponseJson, '$.results')
+            WITH (
+                idx    INT            '$.index',
+                ext    NVARCHAR(50)   '$.external_inspection_id',
+                result NVARCHAR(100)  '$.result',
+                reqno  NVARCHAR(100)  '$.request_number',
+                err    NVARCHAR(2000) '$.error',
+                msg    NVARCHAR(2000) '$.message',
+                errs   NVARCHAR(MAX)  '$.errors'   AS JSON,
+                warns  NVARCHAR(MAX)  '$.warnings' AS JSON,
+                rec    NVARCHAR(MAX)  '$'          AS JSON
+            )
+        ),
+        j AS
+        (
+            SELECT l.LogId, l.RecordId, r.result, r.reqno, r.err, r.msg, r.errs, r.warns, r.rec
+            FROM dbo.tbl_InspPush_Log l
+            LEFT JOIN r ON (l.IndexInBatch = r.idx)
+                        OR (r.idx IS NULL AND l.ExternalInspectionId = r.ext)
+            WHERE l.BatchId = @BatchId AND l.[Status] = 'Queued'
+        )
+        INSERT #res (LogId, RecordId, Result, RequestNumber, Ok, Err, Rec)
+        SELECT
+            LogId, RecordId, result, reqno,
+            -- TODO: adjust once real failure values of "result" are known
+            CASE WHEN result IS NULL THEN 0
+                 WHEN result LIKE '%fail%' OR result LIKE '%error%' OR result LIKE '%invalid%' OR result LIKE '%reject%' THEN 0
+                 WHEN err IS NOT NULL THEN 0
+                 WHEN errs IS NOT NULL AND errs NOT IN ('[]', '{}', 'null') THEN 0
+                 ELSE 1 END,
+            LEFT(CASE
+                 WHEN result IS NULL THEN 'No result in response for this record'
+                 WHEN result LIKE '%fail%' OR result LIKE '%error%' OR result LIKE '%invalid%' OR result LIKE '%reject%'
+                      OR err IS NOT NULL OR (errs IS NOT NULL AND errs NOT IN ('[]', '{}', 'null'))
+                      THEN COALESCE(err, errs, msg, result)
+                 WHEN warns IS NOT NULL AND warns <> '[]' THEN 'Warnings: ' + warns
+                 ELSE NULL END, 2000),
+            rec
+        FROM j;
+    END
+
+    BEGIN TRAN;
+
+    UPDATE l
+    SET [Status] = CASE WHEN x.Ok = 1 THEN 'Success' ELSE 'Failed' END,
+        Result = x.Result, RequestNumber = x.RequestNumber,
+        ErrorMessage = x.Err, RecordResponseJson = x.Rec
+    FROM dbo.tbl_InspPush_Log l JOIN #res x ON x.LogId = l.LogId;
+
+    IF @IsDry = 0
+        UPDATE r
+        SET [Status] = CASE WHEN x.Ok = 1 THEN 'Success' ELSE 'Failed' END,
+            RequestNumber = ISNULL(x.RequestNumber, r.RequestNumber),
+            LastError = CASE WHEN x.Ok = 0 THEN x.Err ELSE NULL END,
+            LastResponseJson = x.Rec
+        FROM dbo.tbl_InspPush_Record r JOIN #res x ON x.RecordId = r.RecordId;
+    ELSE
+        UPDATE r
+        SET DryRunDone = 1, LastError = CASE WHEN x.Ok = 0 THEN x.Err ELSE NULL END, LastResponseJson = x.Rec
+        FROM dbo.tbl_InspPush_Record r JOIN #res x ON x.RecordId = r.RecordId;
+
+    DECLARE @Total INT, @Succ INT, @Fail INT;
+    SELECT @Total = COUNT(*), @Succ = SUM(CASE WHEN Ok = 1 THEN 1 ELSE 0 END), @Fail = SUM(CASE WHEN Ok = 0 THEN 1 ELSE 0 END)
+    FROM #res;
+    SET @Succ = ISNULL(@Succ, 0);
+    SET @Fail = ISNULL(@Fail, 0);
+
+    UPDATE dbo.tbl_InspPush_Batch
+    SET SuccessCount = @Succ, FailCount = @Fail, ApiBatchId = @ApiBatchId, HttpStatus = @HttpStatus,
+        ResponseJson = @ResponseJson, ErrorMessage = @CallError, CompletedOn = GETDATE(),
+        [Status] = CASE WHEN @Fail = 0 THEN 'Success' WHEN @Succ = 0 THEN 'Failed' ELSE 'PartialFail' END
+    WHERE BatchId = @BatchId;
+
+    COMMIT;
+
+    SELECT @Total AS TotalRecords, @Succ AS SuccessCount, @Fail AS FailCount, @CallFailed AS CallFailed;
+END
+GO
+
+/* ---------- 6. RECOVER INTERRUPTED ---------- */
+IF OBJECT_ID('dbo.usp_InspPush_RecoverInterrupted', 'P') IS NOT NULL DROP PROCEDURE dbo.usp_InspPush_RecoverInterrupted;
+GO
+CREATE PROCEDURE dbo.usp_InspPush_RecoverInterrupted
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    BEGIN TRAN;
+
+    UPDATE l SET [Status] = 'Failed', ErrorMessage = 'Interrupted: run ended before response was saved'
+    FROM dbo.tbl_InspPush_Log l
+    JOIN dbo.tbl_InspPush_Batch b ON b.BatchId = l.BatchId
+    WHERE b.[Status] = 'Created' AND b.CompletedOn IS NULL AND l.[Status] = 'Queued';
+
+    UPDATE dbo.tbl_InspPush_Record
+    SET [Status] = 'Failed', LastError = 'Interrupted: run ended before response was saved'
+    WHERE [Status] = 'InProgress';
+
+    UPDATE dbo.tbl_InspPush_Batch
+    SET [Status] = 'Interrupted', CompletedOn = GETDATE(), ErrorMessage = 'Interrupted'
+    WHERE [Status] = 'Created' AND CompletedOn IS NULL;
+
+    COMMIT;
+END
+GO
+
+/* ---------- 7. RESET FAILED (manual) ---------- */
+IF OBJECT_ID('dbo.usp_InspPush_ResetFailed', 'P') IS NOT NULL DROP PROCEDURE dbo.usp_InspPush_ResetFailed;
+GO
+CREATE PROCEDURE dbo.usp_InspPush_ResetFailed
+    @ServiceKey VARCHAR(30) = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    UPDATE dbo.tbl_InspPush_Record SET [Status] = 'Pending'
+    WHERE [Status] = 'Failed' AND (@ServiceKey IS NULL OR ServiceKey = @ServiceKey);
+    SELECT @@ROWCOUNT AS ResetCount;
+END
+GO
+
+/* ---------- 8. REPORTS (SSMS) ---------- */
+IF OBJECT_ID('dbo.usp_InspPush_Reports', 'P') IS NOT NULL DROP PROCEDURE dbo.usp_InspPush_Reports;
+GO
+CREATE PROCEDURE dbo.usp_InspPush_Reports
+    @ServiceKey VARCHAR(30) = NULL,
+    @RecordId   INT = NULL,
+    @BatchId    INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF @RecordId IS NOT NULL
+    BEGIN
+        SELECT * FROM dbo.tbl_InspPush_Log WHERE RecordId = @RecordId ORDER BY LogId;
+        RETURN;
+    END
+
+    IF @BatchId IS NOT NULL
+    BEGIN
+        SELECT LogId, IndexInBatch, InspectionId, ExternalInspectionId, AttemptNo, [Status], Result, RequestNumber, ErrorMessage
+        FROM dbo.tbl_InspPush_Log WHERE BatchId = @BatchId ORDER BY IndexInBatch;
+        RETURN;
+    END
+
+    SELECT ServiceKey,
+           SUM(CASE WHEN [Status] = 'Pending'    THEN 1 ELSE 0 END) AS Pending,
+           SUM(CASE WHEN [Status] = 'InProgress' THEN 1 ELSE 0 END) AS InProgress,
+           SUM(CASE WHEN [Status] = 'Success'    THEN 1 ELSE 0 END) AS Success,
+           SUM(CASE WHEN [Status] = 'Failed'     THEN 1 ELSE 0 END) AS Failed,
+           COUNT(*) AS Total
+    FROM dbo.tbl_InspPush_Record
+    WHERE @ServiceKey IS NULL OR ServiceKey = @ServiceKey
+    GROUP BY ServiceKey ORDER BY ServiceKey;
+
+    SELECT TOP (50) BatchId, ServiceKey, IsDryRun, [Status], TotalRecords, SuccessCount, FailCount,
+           ApiBatchId, HttpStatus, ErrorMessage, StartedOn, CompletedOn
+    FROM dbo.tbl_InspPush_Batch
+    WHERE @ServiceKey IS NULL OR ServiceKey = @ServiceKey
+    ORDER BY BatchId DESC;
+
+    SELECT TOP (500) RecordId, InspectionId, ServiceKey, ExternalInspectionId, AttemptCount, LastBatchId, LastError, LastPushedOn
+    FROM dbo.tbl_InspPush_Record
+    WHERE [Status] = 'Failed' AND (@ServiceKey IS NULL OR ServiceKey = @ServiceKey)
+    ORDER BY RecordId;
+END
+GO

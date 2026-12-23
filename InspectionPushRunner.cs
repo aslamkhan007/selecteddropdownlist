@@ -48,7 +48,11 @@ public class InspectionPushRunner
 
     private void RunInner(SqlConnection con)
     {
-        _log("Run started. DryRun=" + PushConfig.DryRun);
+        ApiLog.RunId = Guid.NewGuid();
+        ApiLog.ServiceKey = null;
+        ApiLog.BatchId = null;
+
+        _log("Run started. DryRun=" + PushConfig.DryRun + " RunId=" + ApiLog.RunId);
 
         // 1. recover anything a crashed run left behind
         using (var cmd = Cmd(con, "dbo.usp_InspPush_RecoverInterrupted"))
@@ -87,6 +91,9 @@ public class InspectionPushRunner
 
     private void ProcessService(SqlConnection con, string svc)
     {
+        ApiLog.ServiceKey = svc;
+        ApiLog.BatchId = null;
+
         _log("[" + svc + "] Loading records...");
         using (var cmd = Cmd(con, "dbo.usp_InspPush_Load"))
         {
@@ -95,7 +102,7 @@ public class InspectionPushRunner
             {
                 if (rd.Read())
                     _log("[" + svc + "] Newly loaded: " + rd.GetInt32(0) +
-                         " | skipped (no InspectionGeneratedId): " + rd.GetInt32(1) +
+                         " | skipped (no caf_id / service code): " + rd.GetInt32(1) +
                          " | failed re-queued for retry: " + rd.GetInt32(2));
             }
         }
@@ -119,6 +126,8 @@ public class InspectionPushRunner
                 }
             }
             if (batchId == 0) break;   // nothing pending
+
+            ApiLog.BatchId = batchId;
 
             // POST (one refresh + retry on 401)
             string url = PushConfig.BaseUrl + "/external-inspection/push";
@@ -153,10 +162,10 @@ public class InspectionPushRunner
             _log("[" + svc + "] Batch #" + batchId + ": sent=" + total + " success=" + succ + " failed=" + fail +
                  (callFailed ? " (CALL FAILED: HTTP " + r.Status + " " + r.Error + ")" : ""));
 
-            // whole batch failed => stop this service, go to next one
-            if (succ == 0)
+            // stop this service: call failed, or (real push) whole batch failed
+            if (callFailed || (succ == 0 && !PushConfig.DryRun))
             {
-                _log("[" + svc + "] Batch fully failed. Stopping this service.");
+                _log("[" + svc + "] Batch failed. Stopping this service.");
                 break;
             }
 

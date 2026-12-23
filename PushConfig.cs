@@ -1,7 +1,8 @@
 using System;
+using System.Configuration;
 
 /// <summary>
-/// All settings are hardcoded here (nothing in web.config).
+/// API settings are hardcoded here. Connection string comes from web.config (DBConnection).
 /// </summary>
 public static class PushConfig
 {
@@ -9,7 +10,11 @@ public static class PushConfig
     public static readonly string ClientId     = "SWS_XXXXXXXXXXXX";   // TODO
     public static readonly string ClientSecret = "your-secret";        // TODO
     public static readonly string RunKey       = "change-me-123";      // TODO: scheduler calls InspectionPush.aspx?key=...
-    public static readonly string ConnString   = "Data Source=.;Initial Catalog=YourDb;User ID=sa;Password=xxx;"; // TODO
+
+    public static string ConnString
+    {
+        get { return ConfigurationManager.ConnectionStrings["DBConnection"].ConnectionString; }
+    }
 
     // true  => API gets dry_run:true, nothing is saved at their end, our records stay Pending.
     // false => real push.
