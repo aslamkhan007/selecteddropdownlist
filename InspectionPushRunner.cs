@@ -6,7 +6,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 /// <summary>
-/// One run = lock -> recover interrupted -> health check -> token ->
+/// One run = lock -> load config -> recover interrupted -> health check -> token ->
 /// for each service in order: Load once, then loop GetBatch -> POST -> SaveResponse.
 /// </summary>
 public class InspectionPushRunner
@@ -48,6 +48,9 @@ public class InspectionPushRunner
 
     private void RunInner(SqlConnection con)
     {
+        // settings are read from the DB once per run
+        PushConfig.Load(con);
+
         ApiLog.RunId = Guid.NewGuid();
         ApiLog.ServiceKey = null;
         ApiLog.BatchId = null;
@@ -67,9 +70,9 @@ public class InspectionPushRunner
         }
         _log("Health OK.");
 
-        // 3. token
+        // 3. token (always new, so changed credentials apply at once)
         string err;
-        _token = TokenManager.Get(false, out err);
+        _token = TokenManager.Get(true, out err);
         if (_token == null) { _log("Cannot get token. Aborting. " + err); return; }
         _log("Token OK.");
 
@@ -162,7 +165,7 @@ public class InspectionPushRunner
             _log("[" + svc + "] Batch #" + batchId + ": sent=" + total + " success=" + succ + " failed=" + fail +
                  (callFailed ? " (CALL FAILED: HTTP " + r.Status + " " + r.Error + ")" : ""));
 
-            // stop this service: call failed, or (real push) whole batch failed
+            // stop this service: call failed, or (real push) nothing in the batch succeeded
             if (callFailed || (succ == 0 && !PushConfig.DryRun))
             {
                 _log("[" + svc + "] Batch failed. Stopping this service.");
